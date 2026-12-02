@@ -1,0 +1,128 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: library
+  labels:
+    app: library
+---
+# Medya dosyaları hostPath ile bağlanır (kopyalamaya gerek yok, 7,4 GB).
+# turna düğümünde sabit; kodmoz düğümü NotReady (WSL2), oraya schedule edilmemeli.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: library
+  namespace: library
+  labels:
+    app: library
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: library
+  template:
+    metadata:
+      labels:
+        app: library
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: turna
+      containers:
+      - name: library
+        image: docker.io/library/python:3.12-slim
+        imagePullPolicy: IfNotPresent
+        command: ["python3", "-u", "/app/app.py"]
+        env:
+        - name: TZ
+          value: "Europe/Istanbul"
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+          name: http
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "1500m"
+            memory: "1Gi"
+        volumeMounts:
+        - name: kod
+          mountPath: /app
+          readOnly: true
+        - name: gorsel
+          mountPath: /data/gorsel
+          readOnly: true
+        - name: muzik
+          mountPath: /data/muzik
+          readOnly: true
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 6
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          failureThreshold: 3
+      volumes:
+      - name: kod
+        hostPath:
+          path: /home/ben/kodmoz/ops/library
+          type: Directory
+      - name: gorsel
+        hostPath:
+          path: /home/ben/kodmoz/ops/kisisel/gorsel-arsivi
+          type: Directory
+      - name: muzik
+        hostPath:
+          path: /home/ben/kodmoz/ops/muzik-kutuphane
+          type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: library
+  namespace: library
+  labels:
+    app: library
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+  selector:
+    app: library
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: library-kodmoz-com
+  namespace: library
+  labels:
+    app: library
+spec:
+  entryPoints:
+    - web
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`library.kodmoz.com`)
+      priority: 200
+      services:
+        - name: library
+          port: 8080
+          scheme: http
+  tls:
+    secretName: kodmoz-tailnet-tls

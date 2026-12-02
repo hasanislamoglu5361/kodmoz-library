@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.png
+*.jpg
+*.mp3
+*.log
+.env
+*.yedek*
+.DS_Store
